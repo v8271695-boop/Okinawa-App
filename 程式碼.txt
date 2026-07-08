@@ -1,0 +1,455 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>沖繩日旅隨身包 | Okinawa Trip</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  
+  <style>
+    /* 日系極簡奶油淡黃色調與字體細節 */
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Kaku Gothic ProN", "Noto Sans CJK TC", sans-serif;
+      background-color: #fbf9f1; /* 暖米白 */
+    }
+    /* 隱藏滾動條但保持功能 (用於橫向日期列) */
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+    
+    /* 調整地圖層級，確保不擋住 UI */
+    #map { z-index: 1; }
+  </style>
+</head>
+<body class="text-stone-700 antialiased max-w-md mx-auto min-h-screen shadow-xl bg-amber-50/20 relative pb-24">
+
+  <div id="app" v-cloak>
+    <header class="bg-[#f7f4e9] border-b border-stone-200/60 p-4 sticky top-0 z-50 backdrop-blur-md bg-opacity-90">
+      <div class="flex justify-between items-center">
+        <div>
+          <span class="text-xs text-stone-400 tracking-widest uppercase">Okinawa 2026</span>
+          <h1 class="text-xl font-medium text-stone-800 tracking-wide">沖繩慢旅日記</h1>
+        </div>
+        <div class="bg-white/80 border border-stone-200 px-2.5 py-1 rounded-full text-xs text-stone-500 flex items-center gap-1">
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+          1 JPY = {{ currentExchangeRate }} TWD
+        </div>
+      </div>
+
+      <div class="flex gap-2 overflow-x-auto no-scrollbar mt-4 pb-1 scroll-smooth">
+        <button 
+          v-for="day in days" 
+          :key="day.id"
+          @click="currentDay = day.id"
+          :class="currentDay === day.id ? 'bg-[#e6dfcc] text-stone-800 font-medium border-stone-400' : 'bg-white text-stone-400 border-stone-200/60'"
+          class="flex-shrink-0 px-4 py-2 rounded-xl text-sm border transition-all duration-300 text-center min-w-[75px]"
+        >
+          <div class="text-xs opacity-70">{{ day.week }}</div>
+          <div class="text-base mt-0.5">{{ day.date }}</div>
+        </button>
+      </div>
+    </header>
+
+    <main class="p-4 space-y-6">
+
+      <section v-if="activeTab === 'schedule'" class="space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="text-base font-medium text-stone-600 flex items-center gap-2">
+            <i data-lucide="calendar-days" class="w-4 h-4"></i> {{ getDayLabel }} 行程
+          </h2>
+          <button @click="openAddModal('schedule')" class="text-xs bg-[#e6dfcc] text-stone-700 px-3 py-1.5 rounded-lg border border-stone-300/40 hover:bg-[#ded6bf]">
+            + 新增行程
+          </button>
+        </div>
+
+        <div class="space-y-3">
+          <div v-if="currentDaySchedule.length === 0" class="text-center py-10 text-stone-400 text-sm border-2 border-dashed border-stone-200 rounded-2xl bg-white/50">
+            今天還沒有安排行程喔：）
+          </div>
+          
+          <div v-for="(item, index) in currentDaySchedule" :key="item.id" class="bg-white border border-stone-200/80 rounded-2xl p-4 shadow-sm relative group">
+            <div class="flex justify-between items-start">
+              <div class="flex items-center gap-2">
+                <span class="text-sm font-semibold text-stone-500 bg-stone-100 px-2 py-0.5 rounded-md">{{ item.time }}</span>
+                <h3 class="font-medium text-stone-800 text-base">{{ item.place }}</h3>
+              </div>
+              <div class="flex gap-2 opacity-60 group-hover:opacity-100 transition-opacity">
+                <button @click="editItem('schedule', item)" class="text-stone-400 hover:text-stone-600"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button>
+                <button @click="deleteItem('schedule', item.id)" class="text-rose-400 hover:text-rose-600"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button>
+              </div>
+            </div>
+
+            <div class="mt-2 flex items-center gap-1.5 text-xs text-amber-600/80 bg-amber-50/60 w-fit px-2 py-0.5 rounded-md">
+              <i data-lucide="sun" class="w-3 h-3"></i>
+              <span>那霸市預報: {{ item.weatherTemp }}°C / 晴時多雲</span>
+            </div>
+
+            <p v-if="item.note" class="text-xs text-stone-400 mt-2.5 pt-2 border-t border-stone-100 leading-relaxed">
+              備註：{{ item.note }}
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="activeTab === 'expenses'" class="space-y-4">
+        <div class="bg-[#f1ece1] border border-stone-200 rounded-2xl p-4 flex justify-between items-center shadow-inner">
+          <div>
+            <div class="text-xs text-stone-500">今日總花費 (台幣)</div>
+            <div class="text-2xl font-semibold text-stone-800 mt-1">NT$ {{ calculateTotalTWD }}</div>
+          </div>
+          <button @click="openAddModal('expense')" class="text-xs bg-white text-stone-700 px-3 py-1.5 rounded-lg border border-stone-300/60">
+            + 記一筆
+          </button>
+        </div>
+
+        <div class="bg-white border border-stone-200 rounded-2xl p-4 space-y-3">
+          <h3 class="text-xs font-medium text-stone-400 tracking-wider">快捷匯率換算機</h3>
+          <div class="grid grid-cols-2 gap-3">
+            <div class="space-y-1">
+              <label class="text-[10px] text-stone-400">日幣 (JPY)</label>
+              <div class="relative">
+                <input type="number" v-model="calcJPY" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2 text-sm focus:outline-none focus:border-stone-400">
+                <span class="absolute right-2 top-2.5 text-xs text-stone-400">¥</span>
+              </div>
+            </div>
+            <div class="space-y-1">
+              <label class="text-[10px] text-stone-400">台幣 (TWD)</label>
+              <div class="relative">
+                <input type="text" :value="calcToTWD" disabled class="w-full bg-stone-100 border border-stone-200 rounded-xl p-2 text-sm text-stone-500">
+                <span class="absolute right-2 top-2.5 text-xs text-stone-400">$</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="space-y-2">
+          <div v-for="exp in currentDayExpenses" :key="exp.id" class="bg-white border border-stone-200/60 rounded-xl p-3 flex justify-between items-center text-sm">
+            <div>
+              <div class="font-medium text-stone-800">{{ exp.item }}</div>
+              <div class="text-xs text-stone-400 mt-0.5">¥ {{ exp.jpy }} (換算約 NT$ {{ Math.round(exp.jpy * currentExchangeRate) }})</div>
+            </div>
+            <div class="flex items-center gap-3">
+              <span class="font-semibold text-stone-700">¥ {{ exp.jpy }}</span>
+              <button @click="deleteItem('expense', exp.id)" class="text-stone-300 hover:text-rose-500"><i data-lucide="x" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="activeTab === 'map'" class="space-y-4">
+        <div class="bg-white border border-stone-200 rounded-2xl overflow-hidden shadow-sm">
+          <div id="map" class="w-full h-64 bg-stone-100"></div>
+          <div class="p-3 bg-stone-50 border-t border-stone-100 text-xs text-stone-500 flex justify-between items-center">
+            <span>📍 地圖已自動釘選今日所有景點</span>
+            <button @click="locateUser" class="text-amber-700 font-medium flex items-center gap-1">
+              <i data-lucide="navigation" class="w-3 h-3"></i> 抓取我的位置
+            </button>
+          </div>
+        </div>
+
+        <div class="space-y-3">
+          <h3 class="text-sm font-medium text-stone-600 flex items-center gap-1.5">
+            <i data-lucide="baby" class="w-4 h-4 text-amber-600"></i> 沖繩精選育嬰地點 (友善標示)
+          </h3>
+          <div class="grid grid-cols-1 gap-2">
+            <div v-for="baby in babyPlaces" :key="baby.name" class="bg-white border border-stone-200 rounded-xl p-3 flex justify-between items-center">
+              <div>
+                <h4 class="text-sm font-medium text-stone-800">{{ baby.name }}</h4>
+                <p class="text-xs text-stone-400 mt-0.5">{{ baby.desc }}</p>
+              </div>
+              <button @click="addSpotToMap(baby.lat, baby.lng, baby.name)" class="text-xs bg-amber-50 text-amber-700 border border-amber-200 px-2.5 py-1 rounded-lg">
+                地圖查看
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section v-if="activeTab === 'backup'" class="space-y-4">
+        <div class="flex justify-between items-center">
+          <h2 class="text-base font-medium text-stone-600 flex items-center gap-2">
+            <i data-lucide="heart" class="w-4 h-4"></i> 備用口袋名單
+          </h2>
+          <button @click="openAddModal('backup')" class="text-xs bg-[#e6dfcc] text-stone-700 px-3 py-1.5 rounded-lg border border-stone-300/40">
+            + 新增備用
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3">
+          <div v-for="spot in backupSpots" :key="spot.id" class="bg-white border border-stone-200 rounded-2xl p-4 flex justify-between items-start">
+            <div class="space-y-1">
+              <h3 class="font-medium text-stone-800 text-base">{{ spot.place }}</h3>
+              <p class="text-xs text-stone-400">區域/備註：{{ spot.note || '未填寫' }}</p>
+            </div>
+            <div class="flex gap-2">
+              <button @click="moveBackupToSchedule(spot)" class="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-1 rounded-lg">
+                加入今日行程
+              </button>
+              <button @click="deleteItem('backup', spot.id)" class="text-stone-300 hover:text-rose-500"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+
+    <div v-if="modal.show" class="fixed inset-0 bg-black/30 backdrop-blur-sm flex items-end sm:items-center justify-center p-4 z-[100] transition-opacity">
+      <div class="bg-white w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-6 space-y-4 shadow-xl border border-stone-100">
+        <div class="flex justify-between items-center border-b border-stone-100 pb-3">
+          <h3 class="font-medium text-stone-800">{{ modal.title }}</h3>
+          <button @click="modal.show = false" class="text-stone-400"><i data-lucide="x" class="w-5 h-5"></i></button>
+        </div>
+
+        <div class="space-y-3 text-sm">
+          <div v-if="modal.type === 'schedule' || modal.type === 'backup'">
+            <label class="block text-xs text-stone-400 mb-1">地點名稱</label>
+            <input type="text" v-model="modal.data.place" placeholder="例如：美麗海水族館" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 focus:outline-none focus:border-stone-400">
+          </div>
+          <div v-if="modal.type === 'schedule'">
+            <label class="block text-xs text-stone-400 mb-1">抵達時間</label>
+            <input type="time" v-model="modal.data.time" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 focus:outline-none focus:border-stone-400">
+          </div>
+          <div v-if="modal.type === 'expense'">
+            <label class="block text-xs text-stone-400 mb-1">消費項目</label>
+            <input type="text" v-model="modal.data.item" placeholder="例如：阿古豬燒肉" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 focus:outline-none focus:border-stone-400">
+            <label class="block text-xs text-stone-400 mt-3 mb-1">金額 (日幣 JPY)</label>
+            <input type="number" v-model="modal.data.jpy" placeholder="¥" class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 focus:outline-none focus:border-stone-400">
+          </div>
+          <div>
+            <label class="block text-xs text-stone-400 mb-1">備註說明</label>
+            <textarea v-model="modal.data.note" rows="2" placeholder="相關注意事項..." class="w-full bg-stone-50 border border-stone-200 rounded-xl p-2.5 focus:outline-none focus:border-stone-400"></textarea>
+          </div>
+        </div>
+
+        <button @click="saveModalData" class="w-full bg-[#e6dfcc] text-stone-700 font-medium py-3 rounded-xl border border-stone-300/40 shadow-sm">
+          確定儲存
+        </button>
+      </div>
+    </div>
+
+    <nav class="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/95 border-t border-stone-200/80 px-4 py-2 flex justify-around items-center z-50 backdrop-blur-md">
+      <button @click="switchTab('schedule')" :class="activeTab === 'schedule' ? 'text-amber-800 font-medium' : 'text-stone-400'" class="flex flex-col items-center gap-1 py-1">
+        <i data-lucide="compass" class="w-5 h-5"></i><span class="text-[10px]">行程</span>
+      </button>
+      <button @click="switchTab('expenses')" :class="activeTab === 'expenses' ? 'text-amber-800 font-medium' : 'text-stone-400'" class="flex flex-col items-center gap-1 py-1">
+        <i data-lucide="wallet" class="w-5 h-5"></i><span class="text-[10px]">記帳</span>
+      </button>
+      <button @click="switchTab('map')" :class="activeTab === 'map' ? 'text-amber-800 font-medium' : 'text-stone-400'" class="flex flex-col items-center gap-1 py-1">
+        <i data-lucide="map" class="w-5 h-5"></i><span class="text-[10px]">導航</span>
+      </button>
+      <button @click="switchTab('backup')" :class="activeTab === 'backup' ? 'text-amber-800 font-medium' : 'text-stone-400'" class="flex flex-col items-center gap-1 py-1">
+        <i data-lucide="bookmark" class="w-5 h-5"></i><span class="text-[10px]">備用</span>
+      </button>
+    </nav>
+  </div>
+
+  <script>
+    const { createApp, ref, computed, onMounted, nextTick } = Vue;
+
+    createApp({
+      setup() {
+        // 固定變數與假資料
+        const currentExchangeRate = ref(0.21); // 2026模擬日幣匯率
+        const calcJPY = ref(1000);
+        const activeTab = ref('schedule');
+        const currentDay = ref(1);
+        let mapInstance = null;
+        let markersGroup = null;
+
+        const days = ref([
+          { id: 1, date: '08.10', week: 'Mon' },
+          { id: 2, date: '08.11', week: 'Tue' },
+          { id: 3, date: '08.12', week: 'Wed' },
+          { id: 4, date: '08.13', week: 'Thu' },
+          { id: 5, date: '08.14', week: 'Fri' },
+        ]);
+
+        // 沖繩精選育嬰室地標 (模擬資料)
+        const babyPlaces = [
+          { name: '那霸機場 2F 育嬰室', desc: '設有哺乳室、溫水哺乳器、換尿布台', lat: 26.2064, lng: 127.6465 },
+          { name: '永旺夢樂城沖繩來客夢 3F', desc: '全沖繩最完善連鎖育嬰空間，空間寬敞', lat: 26.3142, lng: 127.7946 },
+          { name: '美麗海水族館 中央門旁', desc: '設有私人哺乳隔間與多功能洗手間', lat: 26.6944, lng: 127.8779 }
+        ];
+
+        // 核心資料庫 (串接 LocalStorage)
+        const schedules = ref(JSON.parse(localStorage.getItem('ok_schedules')) || [
+          { id: 1, dayId: 1, time: '10:00', place: '那霸機場', note: '抵達後先去 Orix 取車', lat: 26.2064, lng: 127.6465, weatherTemp: 29 },
+          { id: 2, dayId: 1, time: '13:00', place: '國際通波上宮', note: '附近有免費停車場，進去參拜', lat: 26.2205, lng: 127.6712, weatherTemp: 31 },
+          { id: 3, dayId: 2, time: '11:00', place: '美麗海水族館', note: '記得提早買好優惠門票', lat: 26.6944, lng: 127.8779, weatherTemp: 28 },
+        ]);
+
+        const expenses = ref(JSON.parse(localStorage.getItem('ok_expenses')) || [
+          { id: 1, dayId: 1, item: '租車油資預付', jpy: 5500 },
+          { id: 2, dayId: 1, item: '暖暮拉麵', jpy: 1200 }
+        ]);
+
+        const backupSpots = ref(JSON.parse(localStorage.getItem('ok_backups')) || [
+          { id: 1, place: '古宇利大橋', note: '如果天氣好再去，風景比較漂亮' },
+          { id: 2, place: '美國村 Depot Island', note: '夜景很漂亮，適合備用散步' }
+        ]);
+
+        // 彈窗 (Modal) 控制
+        const modal = ref({ show: false, type: '', title: '', isEdit: false, id: null, data: {} });
+
+        // Computed 篩選
+        const currentDaySchedule = computed(() => {
+          return schedules.value.filter(s => s.dayId === currentDay.value).sort((a,b) => a.time.localeCompare(b.time));
+        });
+
+        const currentDayExpenses = computed(() => {
+          return expenses.value.filter(e => e.dayId === currentDay.value);
+        });
+
+        const calculateTotalTWD = computed(() => {
+          const totalJPY = currentDayExpenses.value.reduce((sum, item) => sum + Number(item.jpy), 0);
+          return Math.round(totalJPY * currentExchangeRate.value);
+        });
+
+        const calcToTWD = computed(() => {
+          return Math.round(calcJPY.value * currentExchangeRate.value);
+        });
+
+        const getDayLabel = computed(() => {
+          const day = days.value.find(d => d.id === currentDay.value);
+          return day ? `Day ${day.id} (${day.date})` : '';
+        });
+
+        // 儲存至本地端
+        const saveData = () => {
+          localStorage.setItem('ok_schedules', JSON.stringify(schedules.value));
+          localStorage.setItem('ok_expenses', JSON.stringify(expenses.value));
+          localStorage.setItem('ok_backups', JSON.stringify(backupSpots.value));
+        };
+
+        // 功能操作
+        const switchTab = (tab) => {
+          activeTab.value = tab;
+          if (tab === 'map') {
+            nextTick(() => initMap());
+          }
+        };
+
+        const openAddModal = (type) => {
+          modal.value = {
+            show: true, type, isEdit: false, id: null,
+            title: type === 'schedule' ? '新增行程' : type === 'expense' ? '記一筆開銷' : '新增備用景點',
+            data: { place: '', time: '12:00', item: '', jpy: '', note: '' }
+          };
+          nextTick(() => lucide.createIcons());
+        };
+
+        const saveModalData = () => {
+          const d = modal.value.data;
+          if (modal.value.type === 'schedule') {
+            // 隨機模擬一個沖繩 28~32 度的氣溫
+            const mockTemp = Math.floor(Math.random() * 5) + 28;
+            // 這裡隨機給定附近經緯度，好讓地圖可以模擬釘選
+            const mockLat = 26.20 + (Math.random() * 0.4);
+            const mockLng = 127.60 + (Math.random() * 0.3);
+            
+            schedules.value.push({
+              id: Date.now(), dayId: currentDay.value,
+              time: d.time, place: d.place, note: d.note,
+              lat: mockLat, lng: mockLng, weatherTemp: mockTemp
+            });
+          } else if (modal.value.type === 'expense') {
+            expenses.value.push({ id: Date.now(), dayId: currentDay.value, item: d.item, jpy: Number(d.jpy) });
+          } else if (modal.value.type === 'backup') {
+            backupSpots.value.push({ id: Date.now(), place: d.place, note: d.note });
+          }
+          saveData();
+          modal.value.show = false;
+          nextTick(() => lucide.createIcons());
+        };
+
+        const deleteItem = (type, id) => {
+          if (type === 'schedule') schedules.value = schedules.value.filter(i => i.id !== id);
+          if (type === 'expense') expenses.value = expenses.value.filter(i => i.id !== id);
+          if (type === 'backup') backupSpots.value = backupSpots.value.filter(i => i.id !== id);
+          saveData();
+        };
+
+        const moveBackupToSchedule = (spot) => {
+          const mockTemp = Math.floor(Math.random() * 5) + 28;
+          schedules.value.push({
+            id: Date.now(), dayId: currentDay.value,
+            time: '12:00', place: spot.place, note: spot.note,
+            lat: 26.30, lng: 127.75, weatherTemp: mockTemp
+          });
+          backupSpots.value = backupSpots.value.filter(i => i.id !== spot.id);
+          saveData();
+          alert('已成功移至今日行程！');
+        };
+
+        // 地圖引擎核心 (Leaflet 開源地圖)
+        const initMap = () => {
+          // 如果地圖已經存在，先清除並重新讀點
+          if (mapInstance) {
+            mapInstance.off();
+            mapInstance.remove();
+          }
+
+          // 預設核心定錨在沖繩那霸
+          mapInstance = L.map('map').setView([26.3, 127.75], 10);
+          L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(mapInstance);
+          markersGroup = L.layerGroup().addTo(mapInstance);
+
+          // 自動讀取當天行程的地點打釘
+          const currentPoints = currentDaySchedule.value.filter(s => s.lat && s.lng);
+          if (currentPoints.length > 0) {
+            currentPoints.forEach(pt => {
+              L.marker([pt.lat, pt.lng])
+                .addTo(markersGroup)
+                .bindPopup(`<b>${pt.time} - ${pt.place}</b><br>${pt.note || ''}`)
+                .openPopup();
+            });
+            // 自動調整視野包含所有點
+            const group = new L.featureGroup(currentPoints.map(p => L.marker([p.lat, p.lng])));
+            mapInstance.fitBounds(group.getBounds().pad(0.2));
+          }
+        };
+
+        // 抓取 GPS 當前位置
+        const locateUser = () => {
+          if (!navigator.geolocation) {
+            alert('您的瀏覽器不支援定位功能');
+            return;
+          }
+          navigator.geolocation.getCurrentPosition((position) => {
+            const lat = position.coords.latitude;
+            const lng = position.coords.longitude;
+            L.marker([lat, lng], {
+              icon: L.divIcon({
+                className: 'bg-blue-500 w-4 h-4 rounded-full border-2 border-white shadow-lg animate-ping',
+                iconSize: [16, 16]
+              })
+            }).addTo(markersGroup).bindPopup('<b>你現在的位置</b>').openPopup();
+            mapInstance.setView([lat, lng], 13);
+          }, () => {
+            alert('無法獲取定位位置（請檢查 GPS 權限，或部分瀏覽器要求必須在 https 下才能定位）');
+          });
+        };
+
+        const addSpotToMap = (lat, lng, name) => {
+          if (!mapInstance) return;
+          L.marker([lat, lng]).addTo(markersGroup).bindPopup(`<b>育嬰點：${name}</b>`).openPopup();
+          mapInstance.setView([lat, lng], 14);
+        };
+
+        onMounted(() => {
+          lucide.createIcons();
+        });
+
+        return {
+          activeTab, currentDay, days, schedules, expenses, backupSpots, currentExchangeRate, calcJPY, calcToTWD,
+          currentDaySchedule, currentDayExpenses, calculateTotalTWD, getDayLabel, modal, babyPlaces,
+          switchTab, openAddModal, saveModalData, deleteItem, moveBackupToSchedule, locateUser, addSpotToMap
+        };
+      }
+    }).mount('#app');
+  </script>
+</body>
+</html>
